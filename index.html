@@ -1,0 +1,627 @@
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>GLYPH — micro-graphic generator</title>
+<style>
+  :root{
+    --bg:#111014; --panel:#191820; --edge:#2a2933; --ink:#e7e3d8;
+    --dim:#8a8779; --accent:#d8531f; --mono:"SFMono-Regular",ui-monospace,Menlo,"Courier New",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:var(--mono); font-size:12px; letter-spacing:.04em;
+    display:flex; flex-direction:column;
+  }
+  header{
+    display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+    padding:12px 16px; border-bottom:1px solid var(--edge); background:var(--panel);
+  }
+  .brand{display:flex;align-items:center;gap:8px;font-weight:700;letter-spacing:.22em;font-size:13px}
+  .brand .dot{width:9px;height:9px;background:var(--accent);border-radius:50%}
+  .sep{width:1px;height:22px;background:var(--edge);margin:0 2px}
+  button, .seedwrap{
+    font-family:var(--mono); font-size:11px; letter-spacing:.1em; text-transform:uppercase;
+    color:var(--ink); background:#22212b; border:1px solid var(--edge);
+    padding:8px 12px; border-radius:6px; cursor:pointer; white-space:nowrap;
+  }
+  button:hover{border-color:#4a4956;background:#2a2934}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#120a05;font-weight:700}
+  button.primary:hover{filter:brightness(1.08)}
+  .seedwrap{display:flex;align-items:center;gap:6px;padding:4px 6px 4px 10px;text-transform:none}
+  .seedwrap label{color:var(--dim);letter-spacing:.16em}
+  .seedwrap input{
+    font-family:var(--mono);font-size:11px;background:transparent;border:none;color:var(--ink);
+    width:120px;outline:none;letter-spacing:.08em;
+  }
+  .spacer{flex:1}
+  .meta{color:var(--dim);display:flex;gap:16px;flex-wrap:wrap}
+  .meta b{color:var(--ink);font-weight:600}
+  main{
+    flex:1; display:flex; align-items:center; justify-content:center;
+    padding:28px; overflow:auto;
+    background:
+      radial-gradient(circle at 50% 40%, #17161d 0%, #0d0c10 70%);
+  }
+  #stage{
+    position:relative;
+    width:min(78vh,78vw); aspect-ratio:1/1; max-width:820px; max-height:820px;
+    background:#000; border-radius:4px; overflow:hidden; cursor:grab;
+    box-shadow:0 24px 80px -20px rgba(0,0,0,.8), 0 0 0 1px var(--edge);
+  }
+  #stage.dragging{cursor:grabbing}
+  #view{position:absolute; inset:0; transform-origin:0 0; will-change:transform}
+  #view svg{display:block;width:100%;height:100%}
+  #zoomctl{position:absolute; right:10px; bottom:10px; display:flex; gap:4px; z-index:5}
+  #zoomctl button{padding:7px 9px; min-width:36px; text-align:center;
+    background:rgba(25,24,32,.82); backdrop-filter:blur(4px)}
+  #zoomctl #zoomreset{min-width:58px}
+  #stage.checker{
+    background:#2b2b31;
+    background-image:
+      linear-gradient(45deg,#3a3a44 25%,transparent 25%,transparent 75%,#3a3a44 75%),
+      linear-gradient(45deg,#3a3a44 25%,transparent 25%,transparent 75%,#3a3a44 75%);
+    background-size:26px 26px; background-position:0 0,13px 13px;
+  }
+  footer{
+    padding:8px 16px;border-top:1px solid var(--edge);background:var(--panel);
+    color:var(--dim);display:flex;gap:18px;flex-wrap:wrap;align-items:center;
+  }
+  footer kbd{background:#22212b;border:1px solid var(--edge);border-radius:4px;padding:1px 6px;color:var(--ink)}
+  .grp{display:flex;gap:6px;align-items:center}
+</style>
+
+<header>
+  <div class="brand"><span class="dot"></span>GLYPH</div>
+  <div class="sep"></div>
+  <button id="gen" class="primary">◈ Lucky</button>
+  <div class="grp">
+    <button id="layout">Layout: <b id="layoutName">—</b></button>
+    <button id="palette">Palette: <b id="palName">—</b></button>
+    <button id="mode">Mode: <b id="modeName">Poster</b></button>
+    <button id="grain">Paper: <b id="grainName">On</b></button>
+    <button id="trans">BG: <b id="transName">Paper</b></button>
+  </div>
+  <div class="seedwrap">
+    <label>seed</label>
+    <input id="seed" spellcheck="false" />
+  </div>
+  <div class="spacer"></div>
+  <div class="grp">
+    <button id="svg">↓ SVG</button>
+    <button id="png">↓ PNG</button>
+    <button id="copy">⧉ Seed</button>
+  </div>
+</header>
+
+<main>
+  <div id="stage">
+    <div id="view"></div>
+    <div id="zoomctl">
+      <button id="zoomout" title="Zoom out">−</button>
+      <button id="zoomreset" title="Reset view (dbl-click / 0)">100%</button>
+      <button id="zoomin" title="Zoom in">+</button>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="meta"><span>current: <b id="hud">—</b></span></div>
+  <div class="spacer"></div>
+  <div>scroll <b>zoom</b> · drag <b>pan</b> · dbl-click / <kbd>0</kbd> reset · <kbd>space</kbd> new · <kbd>S</kbd> svg · <kbd>P</kbd> png · <kbd>G</kbd> grid · <kbd>T</kbd> transparent</div>
+</footer>
+
+<script>
+/* ============================================================
+   GLYPH — a rule-based micro-graphic generator.
+   Everything is drawn as SVG on a 1000×1000 board so the same
+   output exports losslessly to SVG or rasterizes to PNG.
+   Seeds are strings → deterministic, so any glyph is reproducible.
+   ============================================================ */
+
+const NS = "http://www.w3.org/2000/svg";
+const BOARD = 1000;
+
+/* ---------- seeded RNG (xmur3 hash → mulberry32) ---------- */
+function xmur3(str){
+  let h = 1779033703 ^ str.length;
+  for (let i=0;i<str.length;i++){
+    h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  return function(){
+    h = Math.imul(h ^ (h>>>16), 2246822507);
+    h = Math.imul(h ^ (h>>>13), 3266489909);
+    return (h ^= h>>>16) >>> 0;
+  };
+}
+function mulberry32(a){
+  return function(){
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a>>>15), 1 | a);
+    t = (t + Math.imul(t ^ (t>>>7), 61 | t)) ^ t;
+    return ((t ^ (t>>>14)) >>> 0) / 4294967296;
+  };
+}
+function makeRng(seed){
+  const s = xmur3(String(seed));
+  const r = mulberry32(s());
+  return {
+    f: () => r(),
+    float: (a=0,b=1) => a + (b-a)*r(),
+    int: (a,b) => Math.floor(a + (b-a+1)*r()),
+    pick: arr => arr[Math.floor(r()*arr.length)],
+    picks: (arr,n) => { const c=arr.slice(); const o=[]; for(let i=0;i<n && c.length;i++){o.push(c.splice(Math.floor(r()*c.length),1)[0]);} return o; },
+    chance: (p=0.5) => r() < p,
+  };
+}
+
+/* ---------- vocabulary (the "flavor") ---------- */
+const BRANDS = ["CARGO INDUSTRIES","DELTA WORKS","FIELD STATION","DATA SYSTEMS","CORE LABS",
+  "ORBITAL FREIGHT","NODE SEVEN","IRON HARBOR","DEEP SIGNAL","DRY DOCK","ASHEN CO",
+  "LONG HAUL","SALT WORKS","VECTOR HOUSE","DUSK DIVISION","PALE BUREAU","GREY MARKET",
+  "UNIT NINE","HOLLOW POINT","FREIGHT LINE","NORTH RELAY","DAWN FACTORY","STATIC WORKS"];
+const WORDS = ["FIELD STATION","CARGO BAY","CONTROL UNIT","MAIN","CORE","RELAY","SECTOR",
+  "DEPOT","ARRAY","SIGNAL","MODULE","TERMINAL","STATION","BLOCK","ROUTE","DOCK","LINE","BASE"];
+const KANJI = ["記録","制御","実験","出力","入力","接続","起動","停止","完了","端末",
+  "貨物","現場","基地","信号","検査","稼働","搬入","制御盤","記録済","出荷"];
+const STATUS = ["INPUT VERIFIED","OUTPUT OK","SIGNAL LOCKED","CHECKSUM PASS","NO FAULT",
+  "READY","STANDBY","SYNC OK","CALIBRATED","DRIFT LOW","LINK STABLE","BUFFER CLEAR"];
+const LABELS = ["POWER","LOSS","GAIN","LOAD","TEMP","FLOW","REF","GEN","VER","RUN",
+  "SEQ","CH","FREQ","AMP","BIAS","RATE","YIELD","SPAN"];
+const HEXCHARS = "0123456789ABCDEF";
+
+function hexd(rng,n){ let s=""; for(let i=0;i<n;i++) s+=HEXCHARS[rng.int(0,15)]; return s; }
+function pad(n,w){ return String(n).padStart(w,"0"); }
+function serial(rng){
+  return rng.pick([
+    ()=>pad(rng.int(0,999),3), ()=>pad(rng.int(0,9999),4),
+    ()=>"V"+rng.int(1,9), ()=>"R"+rng.int(1,99),
+    ()=>"0X"+hexd(rng,2), ()=>String(rng.int(1,99)),
+  ])();
+}
+function pct(rng){ return rng.chance(.4) ? (rng.float(0,100)).toFixed(1)+"%" : rng.int(0,100)+"%"; }
+function readoutVal(rng){ return rng.pick([ ()=>pct(rng), ()=>serial(rng), ()=>"0X"+hexd(rng,rng.int(2,3)), ()=>rng.int(0,9999)+"" ])(); }
+
+/* ---------- palettes  (paper / ink) ---------- */
+const PALETTES = [
+  { name:"CARGO",    paper:"#f0ebdf", ink:"#d1521e" },
+  { name:"SIGNAL",   paper:"#f3efe8", ink:"#bf3327" },
+  { name:"GRAPHITE", paper:"#33333a", ink:"#cec9bd" },
+  { name:"MONO",     paper:"#efece4", ink:"#191818" },
+  { name:"NIGHT",    paper:"#141410", ink:"#e0a53c" },
+  { name:"TEAL",     paper:"#e9efec", ink:"#1d6f64" },
+  { name:"COBALT",   paper:"#eaecf2", ink:"#274a8f" },
+  { name:"OXIDE",    paper:"#1a1614", ink:"#c8683f" },
+];
+
+/* ---------- svg primitive emitters (push strings into P) ---------- */
+function esc(s){ return String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+function T(P,x,y,str,o={}){
+  const {size=14,ink,anchor="start",track=1.5,weight=400,opacity=1,rotate=0}=o;
+  const tr = rotate ? ` transform="rotate(${rotate} ${x} ${y})"` : "";
+  P.push(`<text x="${x}" y="${y}" font-family="'Courier New',Menlo,'Hiragino Sans',monospace" font-size="${size}" fill="${ink}" text-anchor="${anchor}" letter-spacing="${track}" font-weight="${weight}" opacity="${opacity}"${tr}>${esc(str)}</text>`);
+}
+function L(P,x1,y1,x2,y2,o={}){
+  const {ink,w=1.5,opacity=1,dash=""}=o;
+  P.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${ink}" stroke-width="${w}" opacity="${opacity}"${dash?` stroke-dasharray="${dash}"`:""} stroke-linecap="square"/>`);
+}
+function RECT(P,x,y,w,h,o={}){
+  const {ink,fill="none",sw=1.5,opacity=1,rx=0}=o;
+  P.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" ${fill==="none"?`stroke="${ink}" stroke-width="${sw}"`:`stroke="none"`} opacity="${opacity}" rx="${rx}"/>`);
+}
+function SOLID(P,x,y,w,h,ink,opacity=1){ P.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${ink}" opacity="${opacity}"/>`); }
+function PATH(P,d,o={}){
+  const {ink,fill="none",w=1.5,opacity=1}=o;
+  P.push(`<path d="${d}" fill="${fill}" stroke="${ink}" stroke-width="${w}" opacity="${opacity}" stroke-linejoin="round" stroke-linecap="round"/>`);
+}
+function CIRC(P,cx,cy,r,o={}){
+  const {ink,fill="none",w=1.5,opacity=1}=o;
+  P.push(`<circle cx="${cx}" cy="${cy}" r="${r}" fill="${fill}" ${fill==="none"?`stroke="${ink}" stroke-width="${w}"`:""} opacity="${opacity}"/>`);
+}
+
+/* ---------- module renderers ---------- */
+function mBarcode(P,rng,ink,x,y,w,h){
+  let cx=x;
+  while(cx < x+w-1){
+    const bw = rng.pick([2,2,3,3,4,6]);
+    const gap = rng.pick([2,3,3,4]);
+    if(cx+bw>x+w) break;
+    if(rng.chance(0.62)) SOLID(P,cx,y,bw,h,ink);
+    cx += bw+gap;
+  }
+}
+function qrFinder(P,x,y,S,ink){ // ink-only finder ring + center (no paper knockout)
+  const t = S/7;                                  // one module wide
+  SOLID(P,x,y,S,t,ink);                            // top band
+  SOLID(P,x,y+S-t,S,t,ink);                        // bottom band
+  SOLID(P,x,y+t,t,S-2*t,ink);                      // left band
+  SOLID(P,x+S-t,y+t,t,S-2*t,ink);                  // right band
+  SOLID(P,x+2*t,y+2*t,3*t,3*t,ink);                // center block
+}
+function mQR(P,rng,pal,x,y,s){
+  const ink = pal.ink;
+  const n = rng.pick([11,13,13,15]);
+  const cell = s/n;
+  // random field — skip the three finder zones (+1 module quiet border)
+  for(let r=0;r<n;r++) for(let c=0;c<n;c++){
+    if(r<8 && c<8) continue;                       // top-left
+    if(r<8 && c>=n-8) continue;                    // top-right
+    if(r>=n-8 && c<8) continue;                    // bottom-left
+    if(rng.chance(0.46)) SOLID(P,x+c*cell,y+r*cell,cell+.5,cell+.5,ink);
+  }
+  qrFinder(P, x, y, 7*cell, ink);
+  qrFinder(P, x+(n-7)*cell, y, 7*cell, ink);
+  qrFinder(P, x, y+(n-7)*cell, 7*cell, ink);
+}
+function mBars(P,rng,ink,x,y,w,h){
+  const n = rng.int(9,20);
+  const step = w/n;
+  const bw = step*rng.float(.45,.7);
+  for(let i=0;i<n;i++){
+    const bh = h*rng.float(.12,1);
+    SOLID(P, x+i*step, y+h-bh, bw, bh, ink);
+  }
+}
+function mWave(P,rng,ink,x,y,w,h){
+  const n = rng.int(22,46);
+  const step = w/n;
+  const mid = y+h/2;
+  let d = `M ${x} ${mid}`;
+  for(let i=1;i<=n;i++){
+    const yy = mid + (rng.f()-.5)*h*rng.float(.5,1);
+    d += ` L ${(x+i*step).toFixed(1)} ${yy.toFixed(1)}`;
+  }
+  PATH(P,d,{ink,w:1.4});
+  L(P,x,y+h,x+w,y+h,{ink,w:1,opacity:.35});
+}
+function mDots(P,rng,ink,x,y,w,h){
+  const cols=rng.int(6,12), rows=rng.int(4,8);
+  const cw=w/cols, ch=h/rows, r=Math.min(cw,ch)*0.16;
+  for(let a=0;a<cols;a++)for(let b=0;b<rows;b++){
+    if(rng.chance(.55)) CIRC(P,x+a*cw+cw/2,y+b*ch+ch/2,r,{fill:ink,ink});
+  }
+}
+function mTarget(P,rng,ink,cx,cy,rmax){
+  const rings=rng.int(3,4);
+  for(let i=1;i<=rings;i++) CIRC(P,cx,cy,rmax*i/rings,{ink,w:1.4});
+  L(P,cx-rmax*1.15,cy,cx+rmax*1.15,cy,{ink,w:1.2});
+  L(P,cx,cy-rmax*1.15,cx,cy+rmax*1.15,{ink,w:1.2});
+  CIRC(P,cx,cy,rmax*0.12,{fill:ink,ink});
+}
+function mReadout(P,rng,ink,x,y,w,rows,size=15){
+  const lh=size*1.55;
+  const used=rng.picks(LABELS, rows);
+  for(let i=0;i<rows;i++){
+    const yy=y+i*lh;
+    T(P,x,yy,used[i]||rng.pick(LABELS),{ink,size,track:2});
+    T(P,x+w,yy,readoutVal(rng),{ink,size,track:2,anchor:"end"});
+  }
+  return y+rows*lh;
+}
+function mDivider(P,ink,x,y,w){
+  L(P,x,y-6,x,y+6,{ink,w:1.6});
+  L(P,x+w,y-6,x+w,y+6,{ink,w:1.6});
+  L(P,x+7,y,x+w-7,y,{ink,w:1.4,dash:"2 5"});
+}
+function iconSun(P,ink,cx,cy,s){ // small rising-sun brand mark
+  PATH(P,`M ${cx-s} ${cy} A ${s} ${s} 0 0 1 ${cx+s} ${cy}`,{ink,w:1.6});
+  L(P,cx-s*1.35,cy,cx+s*1.35,cy,{ink,w:1.6});
+  for(let i=-2;i<=2;i++){
+    const a=Math.PI/2 + i*0.5;
+    const x1=cx+Math.cos(a)*(s*1.25), y1=cy-Math.sin(a)*(s*1.25);
+    const x2=cx+Math.cos(a)*(s*1.7),  y2=cy-Math.sin(a)*(s*1.7);
+    L(P,x1,y1,x2,y2,{ink,w:1.4});
+  }
+}
+function frameMarks(P,rng,ink){
+  const m=46, len=30;
+  const corners=[[m,m,1,1],[BOARD-m,m,-1,1],[m,BOARD-m,1,-1],[BOARD-m,BOARD-m,-1,-1]];
+  for(const [x,y,sx,sy] of corners){
+    const j=()=>rng.float(-1.5,1.5);
+    L(P,x+j(),y+j(),x+sx*len+j(),y+j(),{ink,w:1.6});
+    L(P,x+j(),y+j(),x+j(),y+sy*len+j(),{ink,w:1.6});
+  }
+}
+function headerBlock(P,rng,pal,x,y,w){
+  iconSun(P,pal.ink,x+9,y-4,8);
+  T(P,x+26,y,"©"+rng.pick(BRANDS),{ink:pal.ink,size:18,weight:700,track:1.6});
+  const tag = rng.pick(["BUILD ","REV ","LOT ","UNIT ","SET "])+rng.int(100,999);
+  const tw = tag.length*10.5+16;
+  RECT(P,x+w-tw,y-16,tw,22,{ink:pal.ink,sw:1.4});
+  T(P,x+w-tw/2,y,tag,{ink:pal.ink,size:12,anchor:"middle",track:1.4});
+}
+
+/* ---------- poster layouts ---------- */
+function layoutSpecSheet(rng,pal){
+  const P=[]; frameMarks(P,rng,pal.ink);
+  const x0=96, x1=904, w=x1-x0;
+  headerBlock(P,rng,pal,x0,150,w);
+  mDivider(P,pal.ink,x0,178,w);
+  // big label + serial (left)
+  T(P,x0,300,rng.pick(WORDS),{ink:pal.ink,size:64,weight:700,track:1});
+  T(P,x0,340,"SER "+serial(rng)+"  ·  "+rng.pick(KANJI),{ink:pal.ink,size:16,track:2});
+  // readouts (right)
+  mReadout(P,rng,pal.ink,x0+w*0.58,268,w*0.42,4,17);
+  // barcode band
+  mBarcode(P,rng,pal.ink,x0,400,w,64);
+  T(P,x0,486,"0X"+hexd(rng,6),{ink:pal.ink,size:14,track:3});
+  T(P,x1,486,rng.pick(STATUS),{ink:pal.ink,size:14,track:2,anchor:"end"});
+  // bottom: qr + status
+  mQR(P,rng,pal,x0,560,150);
+  const sx=x0+188;
+  T(P,sx,584,"ID",{ink:pal.ink,size:15,track:2});
+  T(P,sx,608,"CODE 0X"+hexd(rng,4),{ink:pal.ink,size:15,track:2});
+  T(P,sx,632,rng.pick(STATUS)+" / "+rng.pick(STATUS),{ink:pal.ink,size:15,track:1.5});
+  T(P,sx,662,rng.pick(KANJI)+" "+rng.pick(KANJI),{ink:pal.ink,size:18,track:2});
+  mBars(P,rng,pal.ink,x0+w*0.5,720,w*0.5,80);
+  mDivider(P,pal.ink,x0,834,w);
+  T(P,x0,860,rng.pick(KANJI)+"  "+serial(rng),{ink:pal.ink,size:13,track:2});
+  T(P,x1,860,"OUTPUT OK",{ink:pal.ink,size:13,track:2,anchor:"end"});
+  return P;
+}
+function layoutConsole(rng,pal){
+  const P=[]; frameMarks(P,rng,pal.ink);
+  const x0=96,x1=904,w=x1-x0;
+  headerBlock(P,rng,pal,x0,150,w);
+  mDivider(P,pal.ink,x0,180,w);
+  T(P,x0,230,"WAVEFORM "+serial(rng),{ink:pal.ink,size:13,track:2});
+  mWave(P,rng,pal.ink,x0,246,w,120);
+  // three little bar clusters
+  for(let i=0;i<3;i++){
+    const bx=x0+i*(w/3);
+    mBars(P,rng,pal.ink,bx+8,420,w/3-30,90);
+    T(P,bx+8,536,rng.pick(LABELS)+" "+readoutVal(rng),{ink:pal.ink,size:12,track:1.5});
+  }
+  mDivider(P,pal.ink,x0,576,w);
+  mReadout(P,rng,pal.ink,x0,620,w*0.4,4,16);
+  mTarget(P,rng,pal.ink,x0+w*0.8,690,70);
+  T(P,x0+w*0.8,790,"LOCK",{ink:pal.ink,size:13,anchor:"middle",track:2});
+  mDivider(P,pal.ink,x0,838,w);
+  T(P,x0,862,"0X"+hexd(rng,6),{ink:pal.ink,size:13,track:3});
+  T(P,x1,862,rng.pick(STATUS),{ink:pal.ink,size:13,track:2,anchor:"end"});
+  return P;
+}
+function layoutManifest(rng,pal){
+  const P=[]; frameMarks(P,rng,pal.ink);
+  const x0=96,x1=904,w=x1-x0;
+  headerBlock(P,rng,pal,x0,150,w);
+  mDivider(P,pal.ink,x0,180,w);
+  // huge serial number
+  T(P,x0,360,pad(rng.int(0,9999),4),{ink:pal.ink,size:150,weight:700,track:2});
+  T(P,x0,410,rng.pick(WORDS)+" / "+rng.pick(WORDS),{ink:pal.ink,size:18,track:2});
+  // scattered small modules
+  mBarcode(P,rng,pal.ink,x0,470,w*0.55,50);
+  mQR(P,rng,pal,x1-150,440,150);
+  T(P,x0,560,rng.pick(KANJI)+" "+rng.pick(KANJI)+" "+rng.pick(KANJI),{ink:pal.ink,size:26,track:3});
+  mReadout(P,rng,pal.ink,x0,600,w*0.4,3,16);
+  mWave(P,rng,pal.ink,x0+w*0.5,600,w*0.5,80);
+  mDivider(P,pal.ink,x0,760,w);
+  mDots(P,rng,pal.ink,x0,790,w*0.4,60);
+  T(P,x1,806,rng.pick(STATUS),{ink:pal.ink,size:14,track:2,anchor:"end"});
+  T(P,x1,834,"CODE 0X"+hexd(rng,4),{ink:pal.ink,size:14,track:2,anchor:"end"});
+  return P;
+}
+function layoutIdTag(rng,pal){ // sparse / centered — the CARGO thumbnail vibe
+  const P=[]; frameMarks(P,rng,pal.ink);
+  const x0=300, w=440, y=390;
+  iconSun(P,pal.ink,x0+8,y-4,8);
+  T(P,x0+26,y,"©"+rng.pick(BRANDS),{ink:pal.ink,size:20,weight:700,track:1.6});
+  const tag="BUILD "+rng.int(100,999), tw=tag.length*10.5+16;
+  RECT(P,x0+w-tw,y-16,tw,22,{ink:pal.ink,sw:1.4});
+  T(P,x0+w-tw/2,y,tag,{ink:pal.ink,size:12,anchor:"middle",track:1.4});
+  mDivider(P,pal.ink,x0,y+30,w);
+  T(P,x0,y+70,rng.pick(LABELS)+" "+pct(rng),{ink:pal.ink,size:16,track:2});
+  T(P,x0,y+96,rng.pick(LABELS)+" "+pct(rng),{ink:pal.ink,size:16,track:2});
+  mQR(P,rng,pal,x0,y+120,120);
+  const sx=x0+150;
+  T(P,sx,y+142,"ID",{ink:pal.ink,size:15,track:2});
+  T(P,sx,y+166,"CODE 0X"+hexd(rng,4),{ink:pal.ink,size:15,track:2});
+  T(P,sx,y+190,"INPUT VERIFIED / OUTPUT OK",{ink:pal.ink,size:13,track:1.2});
+  return P;
+}
+const LAYOUTS = [
+  {name:"ID TAG",     fn:layoutIdTag},
+  {name:"SPEC SHEET", fn:layoutSpecSheet},
+  {name:"CONSOLE",    fn:layoutConsole},
+  {name:"MANIFEST",   fn:layoutManifest},
+];
+
+/* ---------- grid mode (many mini glyphs) ---------- */
+function miniCell(P,rng,pal,x,y,s){
+  const pad=s*0.09, len=s*0.12, ink=pal.ink;
+  // corner ticks
+  const cs=[[x+pad,y+pad,1,1],[x+s-pad,y+pad,-1,1],[x+pad,y+s-pad,1,-1],[x+s-pad,y+s-pad,-1,-1]];
+  for(const [cx,cy,sx,sy] of cs){ L(P,cx,cy,cx+sx*len,cy,{ink,w:1.2}); L(P,cx,cy,cx,cy+sy*len,{ink,w:1.2}); }
+  const ix=x+pad*1.7, iy=y+pad*1.7, iw=s-pad*3.4;
+  T(P,ix,iy+s*0.12,rng.pick([serial(rng),rng.pick(WORDS).split(" ")[0],"0X"+hexd(rng,2),rng.pick(LABELS)+" "+rng.int(0,99)]),
+    {ink,size:s*0.085,weight:700,track:1});
+  const midY=y+s*0.34, midH=s*0.34;
+  rng.pick([
+    ()=>mBarcode(P,rng,ink,ix,midY+midH*0.25,iw,midH*0.5),
+    ()=>mQR(P,rng,pal,ix,midY,midH),
+    ()=>mBars(P,rng,ink,ix,midY,iw,midH),
+    ()=>mWave(P,rng,ink,ix,midY,iw,midH),
+    ()=>mTarget(P,rng,ink,x+s/2,y+s*0.5,midH*0.55),
+    ()=>mDots(P,rng,ink,ix,midY,iw,midH),
+  ])();
+  if(rng.chance(.7)) T(P,ix,y+s-pad*1.9,rng.pick(KANJI),{ink,size:s*0.1,track:1});
+  if(rng.chance(.6)) T(P,x+s-pad*1.7,y+s-pad*1.9,readoutVal(rng),{ink,size:s*0.07,anchor:"end",track:1});
+}
+function layoutGrid(rng,pal){
+  const P=[];
+  const n = rng.pick([4,4,5,5,6]);
+  const m=42, gap=8;
+  const area=BOARD-2*m;
+  const cell=(area-gap*(n-1))/n;
+  for(let r=0;r<n;r++) for(let c=0;c<n;c++){
+    miniCell(P,rng,pal,m+c*(cell+gap),m+r*(cell+gap),cell);
+  }
+  return P;
+}
+
+/* ---------- assemble full svg ---------- */
+function hex01(hex){ const h=hex.replace("#",""); return [0,2,4].map(i=>parseInt(h.substr(i,2),16)/255); }
+function wrap(P,pal){
+  const [ir,ig,ib]=hex01(pal.ink);
+  const analog = state.grain;          // "Paper" — full analog print treatment
+  const clear  = state.transparent;    // "BG: None" — transparent background
+  const B = BOARD;
+  const defs = `<defs>
+    <!-- INK: roughen edges (ink soaking into fiber) + uneven coverage (imperfect transfer) -->
+    <filter id="print" x="-4%" y="-4%" width="108%" height="108%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves="1" seed="17" result="warp"/>
+      <feDisplacementMap in="SourceGraphic" in2="warp" scale="2.1" xChannelSelector="R" yChannelSelector="G" result="rough"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.42" numOctaves="2" seed="29" stitchTiles="stitch" result="mott"/>
+      <feColorMatrix in="mott" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0.34 0 0 0 0.68" result="mottA"/>
+      <feComposite in="rough" in2="mottA" operator="in"/>
+    </filter>
+    <!-- PAPER: large-scale cloudy tone unevenness -->
+    <filter id="stain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.006 0.009" numOctaves="4" seed="3" stitchTiles="stitch" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 ${ir} 0 0 0 0 ${ig} 0 0 0 0 ${ib} 0 0 0 0.42 0"/>
+    </filter>
+    <!-- FIBER: fine paper grain over the top -->
+    <filter id="fiber" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="1.0" numOctaves="2" seed="9" stitchTiles="stitch" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 ${ir} 0 0 0 0 ${ig} 0 0 0 0 ${ib} 0 0 0 0.6 0"/>
+    </filter>
+    <radialGradient id="vig" cx="50%" cy="47%" r="63%">
+      <stop offset="55%" stop-color="#000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000" stop-opacity="0.13"/>
+    </radialGradient>
+  </defs>`;
+  // background + paper texture are suppressed when transparent; the ink print
+  // filter (rough edges / mottled coverage) only touches actual ink, so it stays.
+  const paper   = clear ? "" : `<rect x="0" y="0" width="${B}" height="${B}" fill="${pal.paper}"/>`;
+  const stain   = (analog && !clear) ? `<rect x="0" y="0" width="${B}" height="${B}" filter="url(#stain)" opacity="0.35"/>` : "";
+  const content = analog ? `<g filter="url(#print)">${P.join("")}</g>` : P.join("");
+  const fiber   = (analog && !clear) ? `<rect x="0" y="0" width="${B}" height="${B}" filter="url(#fiber)" opacity="0.10"/>` : "";
+  const vig     = (analog && !clear) ? `<rect x="0" y="0" width="${B}" height="${B}" fill="url(#vig)"/>` : "";
+  return `<svg xmlns="${NS}" viewBox="0 0 ${B} ${B}" width="${B}" height="${B}">${defs}${paper}${stain}${content}${fiber}${vig}</svg>`;
+}
+
+/* ---------- app state + render ---------- */
+const state = { seed:"", layoutIndex:0, palIndex:0, mode:"poster", grain:true, transparent:false };
+let currentSVG = "";
+
+function newSeed(){ return Math.floor(Math.random()*0xffffffff).toString(36).toUpperCase().padStart(6,"0"); }
+
+function render(){
+  const pal = PALETTES[state.palIndex];
+  const rng = makeRng(state.seed);
+  const body = state.mode==="grid" ? layoutGrid(rng,pal) : LAYOUTS[state.layoutIndex].fn(rng,pal);
+  currentSVG = wrap(body,pal);
+  document.getElementById("view").innerHTML = currentSVG;
+  syncUI();
+}
+function syncUI(){
+  document.getElementById("seed").value = state.seed;
+  document.getElementById("layoutName").textContent = LAYOUTS[state.layoutIndex].name;
+  document.getElementById("palName").textContent = PALETTES[state.palIndex].name;
+  document.getElementById("modeName").textContent = state.mode==="grid"?"Grid":"Poster";
+  document.getElementById("grainName").textContent = state.grain?"On":"Off";
+  document.getElementById("transName").textContent = state.transparent?"None":"Paper";
+  document.getElementById("stage").classList.toggle("checker", state.transparent);
+  const l = state.mode==="grid" ? "GRID" : LAYOUTS[state.layoutIndex].name;
+  document.getElementById("hud").textContent = `${l} · ${PALETTES[state.palIndex].name} · #${state.seed}`;
+}
+
+/* ---------- export ---------- */
+function download(name, blob){
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
+}
+function exportSVG(){ download(`glyph_${state.seed}.svg`, new Blob([currentSVG],{type:"image/svg+xml"})); }
+function exportPNG(size=2048){
+  const blob = new Blob([currentSVG],{type:"image/svg+xml"});
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.onload = ()=>{
+    const c=document.createElement("canvas"); c.width=size; c.height=size;
+    const ctx=c.getContext("2d"); ctx.drawImage(img,0,0,size,size);
+    URL.revokeObjectURL(url);
+    c.toBlob(b=>download(`glyph_${state.seed}.png`,b),"image/png");
+  };
+  img.onerror = ()=>{ URL.revokeObjectURL(url); alert("PNG export failed"); };
+  img.src=url;
+}
+
+/* ---------- wiring ---------- */
+function lucky(){
+  state.seed = newSeed();
+  if(state.mode!=="grid") state.layoutIndex = Math.floor(Math.random()*LAYOUTS.length);
+  state.palIndex = Math.floor(Math.random()*PALETTES.length);
+  render();
+}
+document.getElementById("gen").onclick = lucky;
+document.getElementById("layout").onclick = ()=>{ state.mode="poster"; state.layoutIndex=(state.layoutIndex+1)%LAYOUTS.length; render(); };
+document.getElementById("palette").onclick = ()=>{ state.palIndex=(state.palIndex+1)%PALETTES.length; render(); };
+document.getElementById("mode").onclick = ()=>{ state.mode = state.mode==="grid"?"poster":"grid"; render(); };
+document.getElementById("grain").onclick = ()=>{ state.grain=!state.grain; render(); };
+document.getElementById("trans").onclick = ()=>{ state.transparent=!state.transparent; render(); };
+document.getElementById("svg").onclick = exportSVG;
+document.getElementById("png").onclick = ()=>exportPNG();
+document.getElementById("copy").onclick = ()=>navigator.clipboard?.writeText(state.seed);
+document.getElementById("seed").addEventListener("change", e=>{ state.seed = e.target.value.trim()||newSeed(); render(); });
+document.addEventListener("keydown", e=>{
+  if(e.target.tagName==="INPUT") return;
+  const k=e.key.toLowerCase();
+  if(k===" "){ e.preventDefault(); lucky(); }
+  else if(k==="s"){ exportSVG(); }
+  else if(k==="p"){ exportPNG(); }
+  else if(k==="g"){ state.mode = state.mode==="grid"?"poster":"grid"; render(); }
+  else if(k==="t"){ state.transparent=!state.transparent; render(); }
+  else if(k==="0"){ resetCam(); }
+});
+
+/* ---------- pan + zoom (inspect view) ---------- */
+const stageEl = document.getElementById("stage");
+const viewEl  = document.getElementById("view");
+const cam = { s:1, x:0, y:0 };
+function applyCam(){
+  viewEl.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.s})`;
+  document.getElementById("zoomreset").textContent = Math.round(cam.s*100)+"%";
+}
+function resetCam(){ cam.s=1; cam.x=0; cam.y=0; applyCam(); }
+function zoomAt(cx, cy, factor){
+  const ns = Math.min(16, Math.max(0.4, cam.s*factor));
+  const k = ns/cam.s;
+  cam.x = cx - (cx - cam.x)*k;      // keep the point under the cursor fixed
+  cam.y = cy - (cy - cam.y)*k;
+  cam.s = ns; applyCam();
+}
+stageEl.addEventListener("wheel", e=>{
+  e.preventDefault();
+  const r = stageEl.getBoundingClientRect();
+  zoomAt(e.clientX-r.left, e.clientY-r.top, e.deltaY<0 ? 1.12 : 1/1.12);
+}, {passive:false});
+let drag=null;
+stageEl.addEventListener("pointerdown", e=>{
+  if(e.button!==0) return;
+  drag={x:e.clientX,y:e.clientY};
+  stageEl.classList.add("dragging");
+  stageEl.setPointerCapture(e.pointerId);
+});
+stageEl.addEventListener("pointermove", e=>{
+  if(!drag) return;
+  cam.x += e.clientX-drag.x; cam.y += e.clientY-drag.y;
+  drag.x=e.clientX; drag.y=e.clientY; applyCam();
+});
+function endDrag(e){ if(drag){ drag=null; stageEl.classList.remove("dragging"); try{stageEl.releasePointerCapture(e.pointerId);}catch(_){}} }
+stageEl.addEventListener("pointerup", endDrag);
+stageEl.addEventListener("pointercancel", endDrag);
+stageEl.addEventListener("dblclick", resetCam);
+// keep zoom buttons from starting a pan
+document.getElementById("zoomctl").addEventListener("pointerdown", e=>e.stopPropagation());
+document.getElementById("zoomin").onclick  = ()=>{ const r=stageEl.getBoundingClientRect(); zoomAt(r.width/2,r.height/2,1.25); };
+document.getElementById("zoomout").onclick = ()=>{ const r=stageEl.getBoundingClientRect(); zoomAt(r.width/2,r.height/2,1/1.25); };
+document.getElementById("zoomreset").onclick = resetCam;
+applyCam();
+
+/* ---------- boot ---------- */
+state.seed = newSeed();
+render();
+</script>
